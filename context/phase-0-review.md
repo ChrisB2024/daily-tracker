@@ -4,6 +4,31 @@ Reviewed the Phase 0 working tree on `ai-engineering-hq` at base commit
 `6e5b5c4`. Phase 0 remains open. Railway billing, deployment, and hosted
 end-to-end verification are deferred until Friday. The initial review and subsequent remediation used local services and scratch data.
 
+## Manual local authentication acceptance
+
+Chris confirmed all seven checks passed against the running local frontend,
+backend, and PostgreSQL with the dedicated Google Web OAuth client and
+Desktop identity enrollment configured.
+
+- Real Google sign-in succeeded for the authorized account.
+- Unauthenticated API access was denied.
+- The session persisted across page refresh.
+- The session persisted after closing and reopening the browser.
+- Logout returned to the sign-in screen.
+- Sign-in with a different Google account was denied.
+- Existing Daily Tracker workflows remained operational.
+
+Read-only `alembic current` against local PostgreSQL and `alembic heads`
+both returned `821a60c7217e (head)`. This additive revision follows
+`79bd48c32a10` and creates `auth_rate_windows`, with one counter and
+expiry per public auth operation for atomic rate limiting. It does not
+alter existing tracker or authentication tables.
+
+The latest automated results remain 39 focused backend tests and 137 full
+backend tests passed, with zero findings in both npm audits. The implementation
+checkpoint is `6340e94` on `ai-engineering-hq`. Hosted verification
+remains deferred until Friday.
+
 ## Local remediation checkpoint
 
 - Each OAuth state has its own HTTP-only PKCE cookie. A callback clears
