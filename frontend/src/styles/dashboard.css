@@ -1952,3 +1952,36 @@ h3 {
   font-size: 0.85rem;
   margin: 0;
 }
+
+.auth-screen,
+.auth-toolbar {
+  color: var(--fg);
+  font-family: system-ui, sans-serif;
+}
+
+.auth-screen {
+  width: min(100% - 2rem, 28rem);
+  margin: 15vh auto 0;
+  padding: 1.5rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+
+.auth-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.5rem 0;
+}
+
+.auth-screen button,
+.auth-toolbar button {
+  padding: 0.5rem 0.85rem;
+  background: var(--bg-secondary);
+  color: var(--fg);
+  border: 1px solid var(--muted);
+  border-radius: 0.35rem;
+  cursor: pointer;
+}

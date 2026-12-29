@@ -1,37 +1,10 @@
 # Daily Tracker Frontend
 
-React + Vite frontend for the Daily Tracker app.
+Run `npm ci`, then `npm run dev` to open the React app at
+`http://localhost:5173`. Keep the API running on port 8000. Vite proxies
+`/api/*` to it and strips the API prefix. Use the exact frontend origin
+when configuring application sign-in.
 
-## Setup
-
-Install dependencies:
-```bash
-npm install
-```
-
-## Running the Frontend
-
-Start the dev server:
-```bash
-npm run dev
-```
-
-This opens the app at `http://localhost:5173/`
-
-The frontend automatically proxies API requests to `http://localhost:8001/` (backend).
-
-## Build
-
-Build for production:
-```bash
-npm run build
-```
-
-## Prerequisites
-
-Make sure the backend is running on port 8001:
-```bash
-cd ../backend && source venv/bin/activate && uvicorn app.main:app --reload --port 8001
-```
-
-Otherwise API calls will fail with "Failed to fetch" errors.
+`npm run build` produces the frontend bundle. For the Google OAuth callback
+and Vercel-to-Railway preview rewrite, see the
+[Phase 0 setup](../context/phase-0-security.md).

@@ -1,8 +1,12 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
-from starlette.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.auth_dependencies import authorize_request
+from app.routers import auth
 
 from app.routers import goals, rep_types, reps, summary, debrief, history, tasks, push
 from app.scheduler import init_scheduler, scheduler
@@ -15,6 +19,8 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(levelname)s [%(name)s] %(message)s",
 )
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -30,32 +36,43 @@ async def lifespan(app: FastAPI):
         scheduler.shutdown()
 
 
-app = FastAPI(title="Daily Tracker", version="0.1.0", lifespan=lifespan)
-
-# Open origins, no credentials. allow_origins=["*"] with allow_credentials=True
-# is a combination browsers reject outright, so the credentials flag never did
-# anything; the config now states what actually happens. The API is deliberately
-# unauthenticated (architecture.md, security invariant 2), so there is no cookie
-# or auth header to protect.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+app = FastAPI(
+    title="Daily Tracker",
+    version="0.1.0",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
-app.include_router(goals.router)
-app.include_router(rep_types.router)
-app.include_router(reps.router)
-app.include_router(summary.router)
-app.include_router(debrief.router)
-app.include_router(history.router)
-app.include_router(tasks.router)
-app.include_router(push.router)
+
+def private_headers(response):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
-@app.get("/healthz")
-async def healthz():
-    """Liveness probe. Useful for confirming the server is up before debugging deeper issues."""
+@app.middleware("http")
+async def prevent_shared_caching(request: Request, call_next):
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        # Avoid logging exception bodies that could carry request or provider data.
+        logger.error("Unhandled tracker request failure (%s)", type(exc).__name__)
+        response = JSONResponse({"detail": "Internal server error"}, status_code=500)
+    return private_headers(response)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError):
+    return JSONResponse({"detail": "Invalid request"}, status_code=422)
+
+
+app.include_router(auth.router)
+for tracker in (goals, rep_types, reps, summary, debrief, history, tasks, push):
+    app.include_router(tracker.router, dependencies=[Depends(authorize_request)])
+
+
+@app.get("/healthz", response_model=dict[str, str])
+async def healthz() -> dict[str, str]:
     return {"status": "ok"}

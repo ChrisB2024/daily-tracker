@@ -8,18 +8,37 @@ the rep history is the product, and a test suite must not be able to touch it.
 """
 
 import asyncio
+import getpass
 import os
 import subprocess
 import uuid
+from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 
-TEST_DB = f"daily_tracker_test_{uuid.uuid4().hex[:8]}"
-TEST_URL = f"postgresql+asyncpg://chrisilias@localhost:5432/{TEST_DB}"
+TEST_DB = f"daily_tracker_test_{uuid.uuid4().hex}"
+TEST_SOCKET = os.environ.get("TRACKER_TEST_PG_SOCKET", "")
+if not TEST_SOCKET or not Path(TEST_SOCKET).is_absolute():
+    raise RuntimeError("Set TRACKER_TEST_PG_SOCKET to an isolated local PostgreSQL socket directory")
+TEST_ROLE = getpass.getuser()
+TEST_PORT = "55471"
+TEST_URL = f"postgresql+asyncpg:///{TEST_DB}?" + urlencode(
+    {"host": TEST_SOCKET, "port": TEST_PORT, "user": TEST_ROLE}, safe="/"
+)
+PG_ARGS = ["-h", TEST_SOCKET, "-p", TEST_PORT, "-U", TEST_ROLE, "--maintenance-db=postgres"]
+PG_ENV = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
 
 # Must happen at import time, before anything reads settings.
 os.environ["DATABASE_URL"] = TEST_URL
 os.environ["APP_TIMEZONE"] = "America/New_York"
+os.environ["AUTH_PUBLIC_ORIGIN"] = "https://test"
+os.environ["AUTH_COOKIE_MODE"] = "secure"
+os.environ["AUTH_GOOGLE_CLIENT_ID"] = "test-client"
+os.environ["AUTH_GOOGLE_CLIENT_SECRET"] = "test-placeholder"
+os.environ["AUTH_GOOGLE_ISSUER"] = "https://accounts.google.com"
+os.environ["AUTH_GOOGLE_SUBJECT"] = "test-owner"
+os.environ["AUTH_SESSION_SECONDS"] = "28800"
 # No third-party calls from tests, ever.
 os.environ["GOOGLE_REFRESH_TOKEN"] = ""
 os.environ["CLAUDE_API_KEY"] = ""
@@ -29,33 +48,19 @@ os.environ["SMTP_PASSWORD"] = ""
 os.environ["VAPID_PRIVATE_KEY"] = ""
 
 
-def _drop_stale_test_databases():
-    """
-    A hard-killed run leaks its database. Clean up any earlier ones by name
-    prefix — never anything else.
-    """
-    out = subprocess.run(["psql", "-lqt"], capture_output=True, text=True).stdout
-    for line in out.splitlines():
-        name = line.split("|")[0].strip()
-        if name.startswith("daily_tracker_test_") and name != TEST_DB:
-            subprocess.run(["dropdb", "--if-exists", name], check=False)
-
-
 @pytest.fixture(scope="session", autouse=True)
 def _database():
-    _drop_stale_test_databases()
-    subprocess.run(["createdb", TEST_DB], check=True)
+    subprocess.run(["createdb", *PG_ARGS, TEST_DB], check=True, env=PG_ENV)
     try:
         subprocess.run(
             ["alembic", "upgrade", "head"],
             check=True,
-            capture_output=True,
             env={**os.environ, "DATABASE_URL": TEST_URL},
         )
         yield
     finally:
         asyncio.run(_dispose())
-        subprocess.run(["dropdb", "--if-exists", TEST_DB], check=False)
+        subprocess.run(["dropdb", *PG_ARGS, "--if-exists", TEST_DB], check=True, env=PG_ENV)
 
 
 async def _dispose():
@@ -77,7 +82,10 @@ async def clean_tables():
 
     async with AsyncSessionLocal() as s:
         await s.execute(
-            text("TRUNCATE push_subscriptions, tasks, reps, rep_types, goals, weekly_summaries RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE auth_rate_windows, auth_sessions, auth_oauth_attempts, push_subscriptions, "
+                "tasks, reps, rep_types, goals, weekly_summaries RESTART IDENTITY CASCADE"
+            )
         )
         await s.commit()
     yield
@@ -93,16 +101,28 @@ async def session(clean_tables):
 
 
 @pytest.fixture
-async def client(clean_tables):
-    """httpx client bound to the app, sharing the test database."""
+async def anonymous_client(clean_tables):
     from httpx import ASGITransport, AsyncClient
 
     from app.main import app
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as c:
-        yield c
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as client:
+        yield client
+
+
+@pytest.fixture
+async def client(anonymous_client, session):
+    """Legacy compatibility tests exercise the real authorization dependency."""
+    from app.auth_dependencies import cookie_name
+    from app.config import settings
+    from app.services.auth import create_session, csrf_token
+
+    token = await create_session(session, settings.auth_google_issuer, settings.auth_google_subject)
+    anonymous_client.cookies.set(cookie_name("session"), token)
+    anonymous_client.headers.update(
+        {"Origin": settings.auth_public_origin, "X-CSRF-Token": csrf_token(token)}
+    )
+    yield anonymous_client
 
 
 @pytest.fixture

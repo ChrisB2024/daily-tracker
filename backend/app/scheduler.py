@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.config import settings
+from app.services.auth import prune_expired_auth
 from app.services.google_calendar import GoogleCalendarClient
 from app.services.notifications import (
     send_evening_reminder,
@@ -31,6 +32,14 @@ from app.db.session import AsyncSessionLocal
 logger = logging.getLogger(__name__)
 
 scheduler = AsyncIOScheduler(timezone=settings.tz)
+
+
+async def run_auth_cleanup():
+    try:
+        async with AsyncSessionLocal() as session:
+            await prune_expired_auth(session)
+    except Exception as exc:
+        logger.error("Authentication cleanup failed (%s)", type(exc).__name__)
 
 
 async def run_task_sweep():
@@ -103,6 +112,16 @@ def init_scheduler():
         replace_existing=True,
     )
 
+    scheduler.add_job(
+        run_auth_cleanup,
+        "interval",
+        minutes=15,
+        id="auth_cleanup",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+    )
+
     if settings.google_calendar_enabled:
         scheduler.add_job(
             run_task_sync,
@@ -128,7 +147,7 @@ def init_scheduler():
     scheduler.start()
     # Log the resolved fire times, not the intent. This is the only way to catch
     # a timezone regression without waiting a day or a week to notice.
-    for job_id in ("task_sweep", "task_sync", *(j[0] for j in NOTIFICATION_JOBS)):
+    for job_id in ("task_sweep", "task_sync", "auth_cleanup", *(j[0] for j in NOTIFICATION_JOBS)):
         job = scheduler.get_job(job_id)
         if job is not None:
             logger.info("Scheduled %s — next run %s", job_id, job.next_run_time)

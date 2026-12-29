@@ -4,15 +4,12 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
+    strictPort: true,
     proxy: {
-      '/summary': 'http://localhost:8000',
-      '/reps': 'http://localhost:8000',
-      '/goals': 'http://localhost:8000',
-      '/rep-types': 'http://localhost:8000',
-      '/debrief': 'http://localhost:8000',
-      '/history': 'http://localhost:8000',
-      '/tasks': 'http://localhost:8000',
-      '/push': 'http://localhost:8000',
+      '/api/': {
+        target: 'http://127.0.0.1:8000',
+        rewrite: (path) => path.replace(/^\/api/, ''),
+      },
     },
   },
 })

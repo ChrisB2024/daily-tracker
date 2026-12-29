@@ -20,27 +20,33 @@ cp .env.example .env          # then set DATABASE_URL
 createdb daily_tracker
 alembic upgrade head
 
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --no-access-log --no-proxy-headers
 ```
 
-Port 8000 matches the container and the frontend's dev proxy. API docs at
-http://localhost:8000/docs; there is no server-rendered page at `/`.
+Port 8000 matches the container and the Vite proxy. The frontend serves the
+app on `http://localhost:5173` and forwards `/api/*` to the backend. Follow
+the [Phase 0 setup](../context/phase-0-security.md) to configure application
+sign-in. Use `--no-access-log --no-proxy-headers` when testing real OAuth
+callbacks locally.
 
-The frontend runs separately: `cd ../frontend && npm run dev` on port 5173,
-proxying to 8000. Set `VITE_API_URL` to point it somewhere else.
+## Tests with scratch PostgreSQL
 
-## Verify a change
+From `backend/` with the virtual environment active and `pip install -e
+'.[dev]'` complete, start a test-only cluster on a private Unix socket.
 
 ```bash
-python scripts/smoke.py                     # against a running local server
-python scripts/smoke.py --url https://...   # read-only, safe against production
+export TRACKER_TEST_PG_SOCKET="$(mktemp -d /tmp/tracker-tests.XXXXXX)"
+initdb -D "$TRACKER_TEST_PG_SOCKET/data" -A trust
+pg_ctl -D "$TRACKER_TEST_PG_SOCKET/data" -l "$TRACKER_TEST_PG_SOCKET/postgres.log" \
+  -o "-k $TRACKER_TEST_PG_SOCKET -p 55471 -c listen_addresses=''" start
+python -m pytest -q
+pg_ctl -D "$TRACKER_TEST_PG_SOCKET/data" stop
 ```
 
-Hits every GET endpoint, checks the response shapes the frontend reads, and
-asserts a few invariants. Exits non-zero on failure. There is no unit test suite
-and no typecheck in CI, so this plus running the endpoints you touched is the
-bar. `--include-debrief` also generates a debrief, which calls Anthropic and
-ElevenLabs and costs money.
+Each run creates and drops its own UUID-named database using the explicitly
+selected socket. For hosted verification, use the public health endpoint or
+an authenticated frontend session. See the Phase 0 route inventory for
+compatibility with the legacy anonymous smoke script.
 
 ## Google Calendar
 

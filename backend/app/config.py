@@ -1,6 +1,9 @@
 from datetime import tzinfo
+from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +17,43 @@ class Settings(BaseSettings):
 
     database_url: str
     app_timezone: str = "America/New_York"
+
+    auth_cookie_mode: Literal["secure", "local"] = "secure"
+    auth_public_origin: str = "https://localhost"
+    auth_google_client_id: str = ""
+    auth_google_client_secret: SecretStr = SecretStr("")
+    auth_google_issuer: Literal["https://accounts.google.com", "accounts.google.com"] = (
+        "https://accounts.google.com"
+    )
+    auth_google_subject: str = Field(default="", max_length=255)
+    auth_session_seconds: int = Field(default=28_800, ge=60, le=604_800)
+
+    @model_validator(mode="after")
+    def validate_public_origin(self) -> "Settings":
+        origin = urlsplit(self.auth_public_origin)
+        if (
+            not origin.hostname
+            or origin.username is not None
+            or origin.path
+            or origin.query
+            or origin.fragment
+            or self.auth_public_origin != f"{origin.scheme}://{origin.netloc}"
+        ):
+            raise ValueError("AUTH_PUBLIC_ORIGIN must be an exact HTTP(S) origin")
+        if self.auth_cookie_mode == "local":
+            if origin.scheme != "http" or origin.hostname not in {"localhost", "127.0.0.1", "::1"}:
+                raise ValueError("Local authentication cookies require a loopback HTTP origin")
+        elif origin.scheme != "https":
+            raise ValueError("Secure authentication cookies require an HTTPS origin")
+        return self
+
+    @property
+    def auth_configured(self) -> bool:
+        return bool(
+            self.auth_google_client_id
+            and self.auth_google_client_secret.get_secret_value()
+            and self.auth_google_subject
+        )
 
     # Google Calendar (optional)
     google_client_id: str | None = None

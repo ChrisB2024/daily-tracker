@@ -1,19 +1,64 @@
-const API_URL = import.meta.env.VITE_API_URL || '';
+let csrfToken;
+const expiredEvent = "tracker-session-expired";
 
-function apiUrl(path) {
-  return `${API_URL}${path}`;
+async function request(path, options = {}) {
+  const headers = new Headers(options.headers);
+  if (csrfToken) headers.set("X-CSRF-Token", csrfToken);
+  const response = await fetch(`/api${path}`, {
+    ...options,
+    headers,
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+  if (response.status === 401 && path !== "/auth/session") {
+    csrfToken = undefined;
+    window.dispatchEvent(new Event(expiredEvent));
+  }
+  return response;
+}
+
+export function onSessionExpired(listener) {
+  window.addEventListener(expiredEvent, listener);
+  return () => window.removeEventListener(expiredEvent, listener);
+}
+
+export async function checkSession() {
+  const response = await request("/auth/session");
+  if (response.status === 401) {
+    csrfToken = undefined;
+    return false;
+  }
+  if (!response.ok) throw new Error("Could not check your session.");
+  csrfToken = (await response.json()).csrf_token;
+  return true;
+}
+
+export async function signIn(destination) {
+  const response = await request("/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ destination }),
+  });
+  if (!response.ok) throw new Error("Google sign-in is unavailable.");
+  window.location.assign((await response.json()).authorization_url);
+}
+
+export async function signOut() {
+  const response = await request("/auth/logout", { method: "POST" });
+  if (!response.ok && response.status !== 401) throw new Error("Could not sign out.");
+  csrfToken = undefined;
 }
 
 export async function getSummary(date = null) {
   const params = new URLSearchParams();
   if (date) params.append("date", date);
-  const response = await fetch(apiUrl(`/summary?${params}`));
+  const response = await request(`/summary?${params}`);
   if (!response.ok) throw new Error("Failed to fetch summary");
   return response.json();
 }
 
 export async function completeRep(repId) {
-  const response = await fetch(apiUrl(`/reps/${repId}/complete`), {
+  const response = await request(`/reps/${repId}/complete`, {
     method: "POST",
   });
   if (!response.ok) throw new Error("Failed to complete rep");
@@ -21,7 +66,7 @@ export async function completeRep(repId) {
 }
 
 export async function markMissed() {
-  const response = await fetch(apiUrl(`/reps/mark-missed`), {
+  const response = await request(`/reps/mark-missed`, {
     method: "POST",
   });
   if (!response.ok) throw new Error("Failed to mark missed");
@@ -30,13 +75,13 @@ export async function markMissed() {
 
 // Goals CRUD
 export async function getGoals() {
-  const response = await fetch(apiUrl(`/goals`));
+  const response = await request(`/goals`);
   if (!response.ok) throw new Error("Failed to fetch goals");
   return response.json();
 }
 
 export async function createGoal(data) {
-  const response = await fetch(apiUrl(`/goals`), {
+  const response = await request(`/goals`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -46,7 +91,7 @@ export async function createGoal(data) {
 }
 
 export async function updateGoal(goalId, data) {
-  const response = await fetch(apiUrl(`/goals/${goalId}`), {
+  const response = await request(`/goals/${goalId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -56,14 +101,14 @@ export async function updateGoal(goalId, data) {
 }
 
 export async function deleteGoal(goalId) {
-  const response = await fetch(apiUrl(`/goals/${goalId}`), {
+  const response = await request(`/goals/${goalId}`, {
     method: "DELETE",
   });
   if (!response.ok) throw new Error("Failed to delete goal");
 }
 
 export async function deleteGoalHard(goalId) {
-  const response = await fetch(apiUrl(`/goals/${goalId}?hard=true`), {
+  const response = await request(`/goals/${goalId}?hard=true`, {
     method: "DELETE",
   });
   if (!response.ok) throw new Error("Failed to permanently delete goal");
@@ -72,13 +117,13 @@ export async function deleteGoalHard(goalId) {
 // Rep Types CRUD
 export async function getRepTypes(goalId, includeArchived = false) {
   const qs = includeArchived ? "?include_archived=true" : "";
-  const response = await fetch(apiUrl(`/goals/${goalId}/rep-types${qs}`));
+  const response = await request(`/goals/${goalId}/rep-types${qs}`);
   if (!response.ok) throw new Error("Failed to fetch rep types");
   return response.json();
 }
 
 export async function createRepType(goalId, data) {
-  const response = await fetch(apiUrl(`/goals/${goalId}/rep-types`), {
+  const response = await request(`/goals/${goalId}/rep-types`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -88,7 +133,7 @@ export async function createRepType(goalId, data) {
 }
 
 export async function updateRepType(repTypeId, data) {
-  const response = await fetch(apiUrl(`/rep-types/${repTypeId}`), {
+  const response = await request(`/rep-types/${repTypeId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -98,7 +143,7 @@ export async function updateRepType(repTypeId, data) {
 }
 
 export async function deleteRepType(repTypeId) {
-  const response = await fetch(apiUrl(`/rep-types/${repTypeId}`), {
+  const response = await request(`/rep-types/${repTypeId}`, {
     method: "DELETE",
   });
   if (!response.ok) throw new Error("Failed to delete rep type");
@@ -106,7 +151,7 @@ export async function deleteRepType(repTypeId) {
 
 // Reps scheduling
 export async function createRep(data) {
-  const response = await fetch(apiUrl(`/reps`), {
+  const response = await request(`/reps`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -116,7 +161,7 @@ export async function createRep(data) {
 }
 
 export async function createReps(repsArray) {
-  const response = await fetch(apiUrl(`/reps/bulk`), {
+  const response = await request(`/reps/bulk`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reps: repsArray }),
@@ -126,7 +171,7 @@ export async function createReps(repsArray) {
 }
 
 export async function deleteRep(repId) {
-  const response = await fetch(apiUrl(`/reps/${repId}`), {
+  const response = await request(`/reps/${repId}`, {
     method: "DELETE",
   });
   if (!response.ok) throw new Error("Failed to delete rep");
@@ -134,7 +179,7 @@ export async function deleteRep(repId) {
 
 // Analytics & Week View
 export async function getAnalytics() {
-  const response = await fetch(apiUrl(`/summary/analytics`));
+  const response = await request(`/summary/analytics`);
   if (!response.ok) throw new Error("Failed to fetch analytics");
   return response.json();
 }
@@ -142,19 +187,19 @@ export async function getAnalytics() {
 export async function getWeek(date = null) {
   const params = new URLSearchParams();
   if (date) params.append("date", date);
-  const response = await fetch(apiUrl(`/summary/week?${params}`));
+  const response = await request(`/summary/week?${params}`);
   if (!response.ok) throw new Error("Failed to fetch week");
   return response.json();
 }
 
 export async function getHistory() {
-  const response = await fetch(apiUrl(`/history`));
+  const response = await request(`/history`);
   if (!response.ok) throw new Error("Failed to fetch history");
   return response.json();
 }
 
 export async function getDebriefHistory() {
-  const response = await fetch(apiUrl(`/history/debriefs`));
+  const response = await request(`/history/debriefs`);
   if (!response.ok) throw new Error("Failed to fetch debrief history");
   return response.json();
 }
@@ -162,7 +207,7 @@ export async function getDebriefHistory() {
 export async function getDebrief(date = null) {
   const params = new URLSearchParams();
   if (date) params.append("date", date);
-  const response = await fetch(apiUrl(`/debrief?${params}`));
+  const response = await request(`/debrief?${params}`);
   if (!response.ok) throw new Error("Failed to fetch debrief");
   return response.json();
 }
@@ -171,7 +216,7 @@ export async function getDebrief(date = null) {
 export async function getTasks(date = null) {
   const params = new URLSearchParams();
   if (date) params.append("date", date);
-  const response = await fetch(apiUrl(`/tasks?${params}`));
+  const response = await request(`/tasks?${params}`);
   if (!response.ok) throw new Error("Failed to fetch tasks");
   return response.json();
 }
@@ -179,20 +224,20 @@ export async function getTasks(date = null) {
 export async function syncTasks(date = null) {
   const params = new URLSearchParams();
   if (date) params.append("date", date);
-  const response = await fetch(apiUrl(`/tasks/sync?${params}`), { method: "POST" });
+  const response = await request(`/tasks/sync?${params}`, { method: "POST" });
   if (response.status === 503) throw new Error("Google Calendar is not connected");
   if (!response.ok) throw new Error("Could not sync with Google Calendar");
   return response.json();
 }
 
 export async function completeTask(taskId) {
-  const response = await fetch(apiUrl(`/tasks/${taskId}/complete`), { method: "POST" });
+  const response = await request(`/tasks/${taskId}/complete`, { method: "POST" });
   if (!response.ok) throw new Error("Failed to check off task");
   return response.json();
 }
 
 export async function giveCancelReason(taskId, reason) {
-  const response = await fetch(apiUrl(`/tasks/${taskId}/cancel-reason`), {
+  const response = await request(`/tasks/${taskId}/cancel-reason`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ reason }),
@@ -206,20 +251,20 @@ export async function getTaskGraph({ date = null, weekStart = null } = {}) {
   const params = new URLSearchParams();
   if (date) params.append("date", date);
   if (weekStart) params.append("week_start", weekStart);
-  const response = await fetch(apiUrl(`/tasks/graph?${params}`));
+  const response = await request(`/tasks/graph?${params}`);
   if (!response.ok) throw new Error("Failed to fetch the graph");
   return response.json();
 }
 
 // Web push (Build Plan 3)
 export async function getPushConfig() {
-  const response = await fetch(apiUrl(`/push/config`));
+  const response = await request(`/push/config`);
   if (!response.ok) throw new Error("Failed to load notification settings");
   return response.json();
 }
 
 export async function savePushSubscription(subscription) {
-  const response = await fetch(apiUrl(`/push/subscribe`), {
+  const response = await request(`/push/subscribe`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(subscription),
@@ -228,7 +273,7 @@ export async function savePushSubscription(subscription) {
 }
 
 export async function deletePushSubscription(endpoint) {
-  const response = await fetch(apiUrl(`/push/subscribe`), {
+  const response = await request(`/push/subscribe`, {
     method: "DELETE",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ endpoint }),
@@ -237,7 +282,7 @@ export async function deletePushSubscription(endpoint) {
 }
 
 export async function sendTestPush() {
-  const response = await fetch(apiUrl(`/push/test`), { method: "POST" });
+  const response = await request(`/push/test`, { method: "POST" });
   if (!response.ok) throw new Error("Failed to send a test notification");
   return response.json();
 }

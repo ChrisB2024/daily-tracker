@@ -1,5 +1,7 @@
 # Architecture
 
+AI Engineering HQ Phase 1 is specified in the [consolidated architecture](ai-engineering-hq-architecture-assessment.md).
+
 Recovered from code on 2026-09-07. Every row in Stack, Ownership, Storage,
 Lifecycles and Trust Boundaries is observed fact. Invariants are Chris's
 declared rules (from `readme.md`'s Non-Negotiables, plus technical rules the
@@ -155,7 +157,7 @@ via `PATCH`. Intentional — a paused domain can be resumed.
 
 | Crossing | From → to | Enforced how |
 | -------- | --------- | ------------ |
-| Browser → API | untrusted → trusted | Pydantic parses every body and every path/query param. `criterion` carries `min_length=1`. Create routes assert the rep type belongs to the stated goal before inserting. **No authentication and no authorization** — accepted (S2). CORS is `allow_origins=["*"]` with `allow_credentials=True`. |
+| Browser → API | untrusted → trusted | Phase 0 requires a revocable owner session on tracker routes and enforces exact Origin and CSRF on mutations. Browser API calls use a same-origin proxy. Hosted verification is pending. |
 | API → Postgres | trusted → trusted | SQLAlchemy Core/ORM only. No raw SQL, no string-built queries anywhere in the repo. |
 | API → Google Calendar | trusted → semi-trusted | OAuth refresh-token grant, scoped to `calendar.events` only. Runs in `asyncio.to_thread`. Every operation wraps its own try/except, logs a warning, and returns `None` rather than raising. **Rep type names, goal titles and rep notes leave the system here.** |
 | Google Calendar → API | semi-trusted → trusted | Since Unit 15. Event titles and times enter through `task_sync.parse_event`; only `[Goal]`-prefixed events on the primary calendar become rows, and only titles, dates, times and durations are stored — never descriptions, attendees or locations. `list_events` returns `None` on failure, never `[]`, so an outage cannot read as "everything was deleted". |
@@ -217,13 +219,12 @@ Non-Negotiables from `readme.md`, restated as checkable rules.
 1. **Secrets live only in environment variables.** Never in code, never in a
    log line, never in a response body, never in the client bundle. `backend/.env`
    stays gitignored.
-2. **The API is deliberately unauthenticated and single-user — an accepted
-   risk, not an oversight.** Chris confirmed this on 2026-09-07: the URL is the
-   only secret. The binding consequence: **the database may hold only rep
-   metadata.** No credentials, no third-party tokens, no sensitive personal
-   content in `notes`. Do not add authentication without being asked, and do not
-   store anything whose disclosure would matter.
-3. **Google OAuth stays scoped to `calendar.events`.** (Rewritten 2026-09-24,
+2. **Tracker routes require a verified single-user session.** PostgreSQL holds
+   digests of session credentials. Calendar credentials and Google identity
+   tokens stay out of PostgreSQL. Hosted proxy, cookie, callback and legacy
+   authorization compatibility are release gates. See the
+   [Phase 0 route inventory](phase-0-security.md).
+3. **Calendar OAuth stays scoped to `calendar.events`.** (Rewritten 2026-09-24,
    Unit 15 — previously "write-only".) The tracker reads events on the primary
    calendar and may recolour them, but **never creates, moves or deletes an
    event Chris made** — create, move and delete remain for rep events only. The
@@ -246,8 +247,8 @@ Non-Negotiables from `readme.md`, restated as checkable rules.
 - **Gmail** — an app password, not the account password. Used to send to one
   recipient: the sender.
 - **Anthropic / ElevenLabs** — one key each, no org-admin key.
-- **Frontend** — receives no secret. `VITE_API_URL` is the only build-time
-  variable and it is a public URL.
+- **Frontend** uses relative `/api/` requests. The browser handles the HTTP-only
+  session cookie and JavaScript holds the session-bound CSRF token in memory.
 
 ## Known Violations
 

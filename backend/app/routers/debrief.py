@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth_dependencies import require_csrf
 from app.config import settings
 from app.db.session import get_session
 from app.services.debrief import get_debrief
@@ -25,7 +26,7 @@ class DebriefResponse(BaseModel):
     stats: dict
 
 
-@router.get("", response_model=DebriefResponse)
+@router.get("", response_model=DebriefResponse, dependencies=[Depends(require_csrf)])
 async def generate_debrief(
     target_date: date | None = Query(default=None, alias="date"),
     session: AsyncSession = Depends(get_session),
